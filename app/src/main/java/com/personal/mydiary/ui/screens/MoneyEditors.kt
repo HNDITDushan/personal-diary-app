@@ -4,6 +4,12 @@ import android.widget.Toast
 import androidx.room.withTransaction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
@@ -84,6 +90,36 @@ val AccountType.emoji: String
         AccountType.BANK -> "🏦"
         AccountType.CREDIT_CARD -> "💳"
     }
+
+/**
+ * Accounts to pick from, grouped as cash, bank accounts and credit cards so a card can't be
+ * mistaken for the bank it comes from. Each chip also carries its type's emoji.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AccountChips(accounts: List<Account>, selected: Account?, onSelect: (Account) -> Unit) {
+    val groups = accounts.groupBy { it.type }.toSortedMap()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        groups.forEach { (type, list) ->
+            if (groups.size > 1) {
+                Text(
+                    if (type == AccountType.CASH) "Cash" else type.label + "s",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                list.forEach { a ->
+                    FilterChip(
+                        selected = a.id == selected?.id,
+                        onClick = { onSelect(a) },
+                        label = { Text("${type.emoji} ${a.displayName()}") },
+                    )
+                }
+            }
+        }
+    }
+}
 
 val AccountType.label: String
     get() = when (this) {
@@ -236,14 +272,14 @@ fun TxnEditor(initial: MoneyTxn?, defaultKind: TxnKind, onDismiss: () -> Unit) {
             style = MaterialTheme.typography.labelLarge,
         )
         if (selectedAccount != null) {
-            ChoiceChips(mainChoices, selectedAccount, { it.name }) { accountId = it.id }
+            AccountChips(mainChoices, selectedAccount) { accountId = it.id }
         } else {
             Text("Add a credit card under Money → Accounts first.", color = MaterialTheme.colorScheme.error)
         }
         if (counterChoices.isNotEmpty()) {
             Text(if (kind == TxnKind.TRANSFER) "To" else "Paid from (tap again to leave out)", style = MaterialTheme.typography.labelLarge)
-            ChoiceChips(counterChoices, selectedCounter, { it?.name.orEmpty() }) { picked ->
-                counterId = if (picked?.id == counterId) null else picked?.id
+            AccountChips(counterChoices, selectedCounter) { picked ->
+                counterId = if (picked.id == counterId) null else picked.id
             }
         } else if (needsCounter) {
             Text("Add another account to transfer to.", color = MaterialTheme.colorScheme.error)
