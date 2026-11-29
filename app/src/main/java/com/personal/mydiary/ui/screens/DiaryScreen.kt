@@ -9,7 +9,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.personal.mydiary.data.TxnKind
+import com.personal.mydiary.ui.PlaceEditor
+import com.personal.mydiary.ui.TaskEditor
 import androidx.compose.material.icons.outlined.DirectionsRun
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -57,15 +74,18 @@ fun DiaryScreen() {
     val type = diaryTabs[(tab - 1).coerceAtLeast(0)].first
     val entries by remember(type) { app.db.entries().observeByType(type.name) }.collectAsState(initial = emptyList())
     var adding by remember { mutableStateOf(false) }
+    // The timeline holds every kind of thing, so its add button asks which one.
+    var choosing by remember { mutableStateOf(false) }
+    var addKind by remember { mutableStateOf<AddKind?>(null) }
     var editing by remember { mutableStateOf<DiaryEntry?>(null) }
 
     DiaryScaffold(
         title = "Diary",
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { adding = true },
+                onClick = { if (tab == 0) choosing = true else adding = true },
                 icon = { Icon(Icons.Filled.Add, null) },
-                text = { Text("Add ${type.label.lowercase()}") },
+                text = { Text(if (tab == 0) "Add" else "Add ${type.label.lowercase()}") },
             )
         },
     ) { padding ->
@@ -113,6 +133,15 @@ fun DiaryScreen() {
     }
 
     if (adding) EntryEditor(type, null, { adding = false })
+    if (choosing) AddChooser(onPick = { choosing = false; addKind = it }, onDismiss = { choosing = false })
+    when (val k = addKind) {
+        is AddKind.Entry -> EntryEditor(k.type, null, { addKind = null })
+        AddKind.Task -> TaskEditor(null) { addKind = null }
+        AddKind.Expense -> TxnEditor(null, TxnKind.EXPENSE) { addKind = null }
+        AddKind.Income -> TxnEditor(null, TxnKind.INCOME) { addKind = null }
+        AddKind.Place -> PlaceEditor(null) { addKind = null }
+        null -> {}
+    }
     editing?.let { EntryEditor(it.type, it, { editing = null }) }
 }
 
@@ -126,5 +155,45 @@ private fun GoodDeedSummary(entries: List<DiaryEntry>) {
             "${entries.size} in total. Every bit of help counts!",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+private sealed interface AddKind {
+    data class Entry(val type: EntryType) : AddKind
+    data object Task : AddKind
+    data object Expense : AddKind
+    data object Income : AddKind
+    data object Place : AddKind
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddChooser(onPick: (AddKind) -> Unit, onDismiss: () -> Unit) {
+    val choices = listOf(
+        Triple("Activity", Icons.Outlined.DirectionsRun, AddKind.Entry(EntryType.ACTIVITY)),
+        Triple("Memory", Icons.Outlined.AutoAwesome, AddKind.Entry(EntryType.MEMORY)),
+        Triple("Good deed", Icons.Outlined.Favorite, AddKind.Entry(EntryType.GOOD_DEED)),
+        Triple("Task", Icons.Outlined.CheckCircle, AddKind.Task),
+        Triple("Expense", Icons.Outlined.AccountBalanceWallet, AddKind.Expense),
+        Triple("Income", Icons.Outlined.Savings, AddKind.Income),
+        Triple("Place visited", Icons.Outlined.Place, AddKind.Place),
+    )
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text("Add to your diary", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            choices.forEach { (label, icon, kind) -> ChooserRow(label, icon) { onPick(kind) } }
+        }
+    }
+}
+
+@Composable
+private fun ChooserRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
