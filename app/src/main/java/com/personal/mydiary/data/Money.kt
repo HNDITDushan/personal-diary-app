@@ -98,6 +98,18 @@ fun MoneyTxn.effectOn(account: Long): Long {
     return change
 }
 
+/**
+ * The balance of [account] right after each entry that touches it, by entry id: its opening balance
+ * plus every entry up to and including that one, oldest first (by date, then time, then id, the same
+ * order the Entries list shows them in reverse).
+ */
+fun Account.runningBalances(txns: List<MoneyTxn>): Map<Long, Long> {
+    var balance = openingBalance
+    return txns.filter { it.accountId == id || it.counterAccountId == id }
+        .sortedWith(compareBy({ it.date }, { it.time }, { it.id }))
+        .associate { t -> balance += t.effectOn(id); t.id to balance }
+}
+
 val defaultCategories = listOf(
     "Food & groceries", "Fuel", "Transport", "Bills & utilities", "Shopping", "Health",
     "Education", "Travel", "Entertainment", "Insurance", "Family", "Donations", "Other",

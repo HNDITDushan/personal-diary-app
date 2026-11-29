@@ -313,6 +313,8 @@ fun CompactRow(
     onClick: (() -> Unit)? = null,
     emoji: String? = null,
     trailingColor: Color? = null,
+    /** A small line under [trailing], e.g. an account's balance after this entry. */
+    trailingNote: String = "",
 ) {
     InfoCard(modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -328,12 +330,17 @@ fun CompactRow(
             }
             if (trailing.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    trailing,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = trailingColor ?: if (highlight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                    fontWeight = if (highlight) FontWeight.ExtraBold else null,
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        trailing,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = trailingColor ?: if (highlight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                        fontWeight = if (highlight) FontWeight.ExtraBold else null,
+                    )
+                    if (trailingNote.isNotBlank()) {
+                        Text(trailingNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
     }

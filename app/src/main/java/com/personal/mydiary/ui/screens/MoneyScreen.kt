@@ -65,6 +65,7 @@ import com.personal.mydiary.data.MoneyTxn
 import com.personal.mydiary.data.TxnKind
 import com.personal.mydiary.data.balance
 import com.personal.mydiary.data.effectOn
+import com.personal.mydiary.data.runningBalances
 import com.personal.mydiary.diaryApp
 import com.personal.mydiary.ui.DiaryScaffold
 import com.personal.mydiary.ui.EmptyState
@@ -554,6 +555,15 @@ private fun EntriesTab(month: YearMonth, onMonth: (YearMonth) -> Unit, accounts:
     var accountFilter by rememberSaveable { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf<MoneyTxn?>(null) }
     val names = accounts.associate { it.id to it.name }
+    val filterAccount = accounts.firstOrNull { it.id == accountFilter }
+    // With one account picked, each entry shows that account's balance right after it.
+    val balances = remember(txns, filterAccount) { filterAccount?.runningBalances(txns).orEmpty() }
+    fun balanceNote(t: MoneyTxn): String {
+        val b = balances[t.id] ?: return ""
+        return if (filterAccount?.type == AccountType.CREDIT_CARD) {
+            if (b <= 0) "Owed ${formatMoney(-b)}" else "In credit ${formatMoney(b)}"
+        } else "Balance ${formatMoney(b)}"
+    }
 
     val shown = remember(txns, month, filter, query, accountFilter) {
         val q = query.trim()
@@ -612,6 +622,7 @@ private fun EntriesTab(month: YearMonth, onMonth: (YearMonth) -> Unit, accounts:
                     supporting = listOfNotNull(time, names[t.accountId], t.category.takeIf { it.isNotBlank() }).joinToString(" · "),
                     trailing = t.signedAmount(),
                     trailingColor = if (t.signedAmount().startsWith("+")) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                    trailingNote = balanceNote(t),
                     onClick = { editing = t },
                 )
             }
