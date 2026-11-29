@@ -105,3 +105,22 @@ fun repaymentSchedule(amount: Long, annualRate: Double, flat: Boolean, installme
 }
 
 private const val MAX_SCHEDULE_MONTHS = 1200
+
+/**
+ * The entries that settle a loan early from one account: a payment of [payoff] (the amount the bank asks
+ * for to close it, without the fee), whose interest part is whatever goes beyond the principal still owed,
+ * and the early settlement [fee] as a separate fee, so it counts as a cost and not as loan repayment.
+ */
+fun Loan.earlySettlement(owed: Long, payoff: Long, fee: Long, accountId: Long, date: Long): List<MoneyTxn> = listOfNotNull(
+    MoneyTxn(
+        kind = TxnKind.LOAN_PAYMENT, date = date, amount = payoff, interestPart = (payoff - owed).coerceAtLeast(0),
+        accountId = accountId, loanId = id, description = "$name early settlement", category = "Loan",
+    ),
+    if (fee > 0) MoneyTxn(
+        kind = TxnKind.FEE, date = date, amount = fee, accountId = accountId, loanId = id,
+        description = "$name early settlement fee", category = "Loan",
+    ) else null,
+)
+
+/** Fees charged on this loan, such as an early settlement fee. */
+fun Loan.feesPaid(txns: List<MoneyTxn>): Long = txns.filter { it.loanId == id && it.kind == TxnKind.FEE }.sumOf { it.amount }

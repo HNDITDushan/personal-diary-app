@@ -42,6 +42,8 @@ import com.personal.mydiary.data.MoneyTxn
 import com.personal.mydiary.data.TxnKind
 import com.personal.mydiary.data.balance
 import com.personal.mydiary.data.defaultAccountAmong
+import com.personal.mydiary.data.earlySettlement
+import com.personal.mydiary.data.feesPaid
 import com.personal.mydiary.data.interestPaid
 import com.personal.mydiary.data.monthlyInterest
 import com.personal.mydiary.data.nextDue
@@ -71,6 +73,7 @@ fun LoansTab(accounts: List<Account>, txns: List<MoneyTxn>, loans: List<Loan>, o
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Loan?>(null) }
     var paying by remember { mutableStateOf<Loan?>(null) }
+    var settling by remember { mutableStateOf<Loan?>(null) }
     var editingPayment by remember { mutableStateOf<MoneyTxn?>(null) }
     val active = loans.filter { !it.closed }
 
@@ -96,6 +99,7 @@ fun LoansTab(accounts: List<Account>, txns: List<MoneyTxn>, loans: List<Loan>, o
                 loan, txns, accounts,
                 onEdit = { editing = loan },
                 onPay = { paying = loan },
+                onSettle = { settling = loan },
                 onPayment = { editingPayment = it },
             )
         }
@@ -108,18 +112,21 @@ fun LoansTab(accounts: List<Account>, txns: List<MoneyTxn>, loans: List<Loan>, o
     if (adding) LoanEditor(null, accounts, txns) { adding = false }
     editing?.let { LoanEditor(it, accounts, txns) { editing = null } }
     paying?.let { LoanPaymentEditor(it, null, accounts, txns) { paying = null } }
+    settling?.let { EarlySettlementEditor(it, accounts, txns) { settling = null } }
     editingPayment?.let { TxnEditor(it, it.kind) { editingPayment = null } }
 }
 
 @Composable
 private fun LoanPanel(
     loan: Loan, txns: List<MoneyTxn>, accounts: List<Account>,
-    onEdit: () -> Unit, onPay: () -> Unit, onPayment: (MoneyTxn) -> Unit,
+    onEdit: () -> Unit, onPay: () -> Unit, onSettle: () -> Unit, onPayment: (MoneyTxn) -> Unit,
 ) {
     val balance = loan.balance(txns)
     val due = loan.nextDue(txns)
     val projection = if (balance > 0) loan.project(balance) else null
-    val payments = txns.filter { it.loanId == loan.id && it.kind == TxnKind.LOAN_PAYMENT }
+    // Payments, and fees such as an early settlement fee.
+    val payments = txns.filter { it.loanId == loan.id && (it.kind == TxnKind.LOAN_PAYMENT || it.kind == TxnKind.FEE) }
+    val fees = loan.feesPaid(txns)
     var showPayments by remember { mutableStateOf(false) }
 
     InfoCard {
@@ -150,6 +157,7 @@ private fun LoanPanel(
         Spacer(Modifier.height(8.dp))
         if (loan.installment > 0) LoanFigure("Installment", formatMoney(loan.installment))
         LoanFigure("Interest paid so far", formatMoney(loan.interestPaid(txns)))
+        if (fees > 0) LoanFigure("Fees paid", formatMoney(fees))
         if (projection != null) {
             val end = YearMonth.from(due ?: today()).plusMonths(projection.months - 1L)
             LoanFigure("Months left", "${projection.months} (to ${end.format(monthFormat)})")
@@ -173,10 +181,17 @@ private fun LoanPanel(
         if (balance > 0 && !loan.closed) {
             Spacer(Modifier.height(8.dp))
             FilledTonalButton(onClick = onPay, modifier = Modifier.fillMaxWidth()) { Text("Record payment") }
+            OutlinedButton(onClick = onSettle, modifier = Modifier.fillMaxWidth()) { Text("Settle early") }
         }
         if (payments.isNotEmpty()) {
             TextButton(onClick = { showPayments = !showPayments }) {
-                Text((if (showPayments) "Hide" else "Show") + " ${payments.size} payment" + if (payments.size == 1) "" else "s")
+                val paid = payments.count { it.kind == TxnKind.LOAN_PAYMENT }
+                val feeCount = payments.size - paid
+                val what = listOfNotNull(
+                    paid.takeIf { it > 0 }?.let { "$it payment" + if (it == 1) "" else "s" },
+                    feeCount.takeIf { it > 0 }?.let { "$it fee" + if (it == 1) "" else "s" },
+                ).joinToString(" and ")
+                Text((if (showPayments) "Hide " else "Show ") + what)
             }
         }
         if (showPayments) {
@@ -188,7 +203,9 @@ private fun LoanPanel(
                         Text(formatMoney(p.amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        listOfNotNull(
+                        if (p.kind == TxnKind.FEE) listOfNotNull(p.description, names[p.accountId]).joinToString(" · ")
+                        else listOfNotNull(
+                            p.description.takeIf { it.endsWith("early settlement") }?.let { "Early settlement" },
                             "Principal ${formatMoney(p.amount - p.interestPart)}", "Interest ${formatMoney(p.interestPart)}", names[p.accountId],
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
@@ -378,5 +395,68 @@ private fun LoanPaymentEditor(loan: Loan, initial: MoneyTxn?, accounts: List<Acc
         Text("Paid from", style = MaterialTheme.typography.labelLarge)
         if (account != null) ChoiceChips(choices, account, { it.name }) { accountId = it.id }
         DateField("Date", date, { if (it != null) date = it })
+    }
+}
+
+/**
+ * Pays a loan off before its term from one account: the bank's settlement figure clears what's owed
+ * (anything above the principal counts as interest), the early settlement fee is saved as a separate
+ * fee from the same account, and the loan is closed.
+ */
+@Composable
+private fun EarlySettlementEditor(loan: Loan, accounts: List<Account>, txns: List<MoneyTxn>, onDismiss: () -> Unit) {
+    val app = diaryApp()
+    val owed = remember { loan.balance(txns) }
+    var payoff by rememberSaveable { mutableStateOf(moneyInput(owed)) }
+    var fee by rememberSaveable { mutableStateOf("") }
+    var date by remember { mutableStateOf(today()) }
+    val lastAccount = remember { txns.firstOrNull { it.loanId == loan.id && it.kind == TxnKind.LOAN_PAYMENT }?.accountId }
+    var accountId by remember { mutableStateOf(lastAccount) }
+
+    val choices = accounts.filter { !it.archived && it.type != AccountType.CREDIT_CARD }
+    val account = choices.firstOrNull { it.id == accountId } ?: defaultAccountAmong(choices)
+    val payoffCents = parseMoney(payoff)
+    val feeCents = if (fee.isBlank()) 0L else parseMoney(fee)
+    val valid = payoffCents != null && payoffCents >= owed && feeCents != null && feeCents >= 0 && account != null
+
+    EditorDialog(
+        title = "Settle ${loan.name} early",
+        onDismiss = onDismiss,
+        saveEnabled = valid,
+        onSave = {
+            val entries = loan.earlySettlement(owed, payoffCents ?: 0, feeCents ?: 0, account?.id ?: 0, date.toEpochDay())
+            app.launch {
+                entries.forEach { moneyTxns().save(it) }
+                loans().save(loan.copy(closed = true))
+            }
+            onDismiss()
+        },
+    ) {
+        Text("Principal still owed: ${formatMoney(owed)}", fontWeight = FontWeight.SemiBold)
+        AmountInput(payoff, { payoff = it }, "Settlement amount, without the fee")
+        Text(
+            "The amount your bank asks for to close the loan. Anything above the principal counts as interest.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (payoffCents != null && payoffCents < owed) {
+            Text("This is less than the principal still owed. Check the amount, or fix the loan's earlier payments first.", color = MaterialTheme.colorScheme.error)
+        }
+        AmountInput(fee, { fee = it }, "Early settlement fee")
+        if (valid) {
+            val interest = (payoffCents ?: 0) - owed
+            Text(
+                "Interest ${formatMoney(interest)} · Fee ${formatMoney(feeCents ?: 0)}\nTotal from your account ${formatMoney((payoffCents ?: 0) + (feeCents ?: 0))}",
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Text("Paid from", style = MaterialTheme.typography.labelLarge)
+        if (account != null) AccountChips(choices, account) { accountId = it.id }
+        DateField("Date", date, { if (it != null) date = it })
+        Text(
+            "Saving records the settlement and the fee, and closes the loan.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
