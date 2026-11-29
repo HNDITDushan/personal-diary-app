@@ -107,6 +107,8 @@ interface ShoppingDao {
     @Upsert suspend fun upsertItems(items: List<ShoppingItem>)
     @Query("DELETE FROM shopping_items WHERE billUid = :billUid") suspend fun deleteItemsOf(billUid: String)
     @Query("DELETE FROM shopping_bills WHERE uid = :uid") suspend fun deleteBill(uid: String)
+    @Upsert suspend fun upsertItem(item: ShoppingItem)
+    @Query("DELETE FROM shopping_items WHERE uid = :uid") suspend fun deleteItem(uid: String)
 
     /** Replaces a bill and all its lines in one go. */
     @Transaction

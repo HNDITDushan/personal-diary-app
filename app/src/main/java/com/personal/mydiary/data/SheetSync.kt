@@ -556,6 +556,84 @@ object SheetSync {
         override suspend fun remove(context: Context, db: AppDatabase, item: WaterLog) = db.water().delete(item)
     }
 
+    private val sources = mapOf(BillSource.EBILL to "E-bill", BillSource.PHOTO to "Photo", BillSource.MANUAL to "Typed in")
+
+    /** Shopping trips; their lines are in [ShoppingItems]. Amounts are plain decimals like the Money tab. */
+    private object ShoppingBills : Table<ShoppingBill>(
+        "Shopping bills",
+        listOf(
+            Column("Date"), Column("Time"), Column("Shop"), Column("Branch"), Column("Total"), Column("Discount"),
+            Column("Paid"), Column("Payment"), Column("From", sources.values.toList()), Column("Link"),
+            Column("Receipt key"), Column("Money entry"),
+        ),
+    ) {
+        override suspend fun all(db: AppDatabase) = db.shopping().getAllBills()
+        override fun key(item: ShoppingBill) = item.uid
+        override fun updatedAt(item: ShoppingBill) = item.updatedAt
+        override fun toRow(item: ShoppingBill) = mapOf(
+            "Date" to LocalDate.ofEpochDay(item.date).toString(), "Time" to item.time, "Shop" to item.store,
+            "Branch" to item.branch, "Total" to SheetMoney.amountText(item.gross),
+            "Discount" to SheetMoney.amountText(item.discount), "Paid" to SheetMoney.amountText(item.net),
+            "Payment" to item.payment, "From" to sources.getValue(item.source), "Link" to item.url,
+            "Receipt key" to item.dedupeKey.orEmpty(), "Money entry" to item.moneyTxnUid.orEmpty(), "uid" to item.uid,
+        )
+        override fun fromRow(row: Map<String, String>, existing: ShoppingBill?, key: String, now: Long): ShoppingBill? {
+            val date = parseDate(row.text("Date")) ?: return null
+            val net = SheetMoney.parseAmount(row.text("Paid")) ?: return null
+            return (existing ?: ShoppingBill(date = 0, uid = key)).copy(
+                date = date.toEpochDay(), time = parseTime(row.text("Time"))?.format(hm).orEmpty(),
+                store = row.text("Shop"), branch = row.text("Branch"),
+                gross = SheetMoney.parseAmount(row.text("Total")) ?: net,
+                discount = SheetMoney.parseAmount(row.text("Discount")) ?: 0, net = net,
+                payment = row.text("Payment"), source = parseChoice(row.text("From"), sources) ?: BillSource.MANUAL,
+                url = row.text("Link"), dedupeKey = row.text("Receipt key").ifEmpty { null },
+                moneyTxnUid = row.text("Money entry").ifEmpty { null }, updatedAt = now,
+            )
+        }
+        override suspend fun store(db: AppDatabase, item: ShoppingBill) = db.shopping().upsertBill(item)
+        override suspend fun remove(context: Context, db: AppDatabase, item: ShoppingBill) = db.shopping().deleteBillAndItems(item.uid)
+    }
+
+    /** One line per item bought. "Bill" is the bill's uid; "Date" and "Shop" are shown from the bill for reading. */
+    private object ShoppingItems : Table<ShoppingItem>(
+        "Shopping items",
+        listOf(
+            Column("Date"), Column("Shop"), Column("Item"), Column("Code"), Column("Price"), Column("Qty"),
+            Column("Amount"), Column("By weight", listOf("TRUE", "FALSE")), Column("Item key"), Column("Bill"),
+        ),
+    ) {
+        private var bills: Map<String, ShoppingBill> = emptyMap()
+        override suspend fun prepare(db: AppDatabase) { bills = db.shopping().getAllBills().associateBy { it.uid } }
+        override suspend fun all(db: AppDatabase) = db.shopping().getAllItems()
+        override fun key(item: ShoppingItem) = item.uid
+        override fun updatedAt(item: ShoppingItem) = item.updatedAt
+        override fun toRow(item: ShoppingItem): Map<String, String> {
+            val bill = bills[item.billUid]
+            return mapOf(
+                "Date" to bill?.let { LocalDate.ofEpochDay(it.date).toString() }.orEmpty(), "Shop" to bill?.store.orEmpty(),
+                "Item" to item.name, "Code" to item.code, "Price" to SheetMoney.amountText(item.unitPrice),
+                "Qty" to item.qty.toBigDecimal().stripTrailingZeros().toPlainString(), "Amount" to SheetMoney.amountText(item.amount),
+                "By weight" to if (item.weighed) "TRUE" else "FALSE", "Item key" to item.itemKey, "Bill" to item.billUid,
+                "uid" to item.uid,
+            )
+        }
+        override fun fromRow(row: Map<String, String>, existing: ShoppingItem?, key: String, now: Long): ShoppingItem? {
+            val billUid = row.text("Bill").takeIf { it in bills } ?: return null
+            val name = row.text("Item").ifEmpty { return null }
+            val price = SheetMoney.parseAmount(row.text("Price")) ?: return null
+            val qty = row.text("Qty").toDoubleOrNull() ?: 1.0
+            val amount = SheetMoney.parseAmount(row.text("Amount")) ?: Math.round(price * qty)
+            val code = row.text("Code")
+            return (existing ?: ShoppingItem(billUid = billUid, name = name, itemKey = "", unitPrice = 0, amount = 0, uid = key)).copy(
+                billUid = billUid, code = code, name = name,
+                itemKey = row.text("Item key").ifEmpty { if (code.isNotBlank()) "#$code" else ShoppingPrices.normalize(name) },
+                unitPrice = price, qty = qty, amount = amount, weighed = parseBool(row.text("By weight")), updatedAt = now,
+            )
+        }
+        override suspend fun store(db: AppDatabase, item: ShoppingItem) = db.shopping().upsertItem(item)
+        override suspend fun remove(context: Context, db: AppDatabase, item: ShoppingItem) = db.shopping().deleteItem(item.uid)
+    }
+
     private val tables: List<Table<*>> = listOf(
         Tasks, Appointments,
         Entries("Activities", EntryType.ACTIVITY, "With"),
@@ -563,6 +641,8 @@ object SheetSync {
         Entries("Good deeds", EntryType.GOOD_DEED, "Who I helped"),
         SpecialDays, Places, Moods,
         Accounts, Loans, MoneyEntries, Water,
+        // Bills before their items, so a line can find a bill added in the same sync.
+        ShoppingBills, ShoppingItems,
     )
 
     // ---- Parsing what people type into the sheet ----
