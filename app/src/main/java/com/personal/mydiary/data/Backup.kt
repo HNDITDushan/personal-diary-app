@@ -48,7 +48,8 @@ object Backup {
     fun suggestedFileName(): String =
         "MyDiary-backup-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))}.json"
 
-    suspend fun export(context: Context, db: AppDatabase, uri: Uri): Int = withContext(Dispatchers.IO) {
+    /** Everything in the app as backup JSON, and how many items that is. */
+    suspend fun toJson(db: AppDatabase): Pair<String, Int> = withContext(Dispatchers.IO) {
         val data = BackupData(
             exportedAt = System.currentTimeMillis(),
             tasks = db.tasks().getAll(),
@@ -65,17 +66,27 @@ object Backup {
             shoppingBills = db.shopping().getAllBills(),
             shoppingItems = db.shopping().getAllItems(),
         )
+        json.encodeToString(BackupData.serializer(), data) to data.itemCount
+    }
+
+    suspend fun export(context: Context, db: AppDatabase, uri: Uri): Int = withContext(Dispatchers.IO) {
+        val (text, count) = toJson(db)
         val out = context.contentResolver.openOutputStream(uri, "wt") ?: error("Could not open the file")
-        out.use { it.write(json.encodeToString(BackupData.serializer(), data).toByteArray()) }
+        out.use { it.write(text.toByteArray()) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(LAST_BACKUP, data.exportedAt).apply()
-        data.itemCount
+            .putLong(LAST_BACKUP, System.currentTimeMillis()).apply()
+        count
     }
 
     /** Replaces all current data with the backup's contents. */
     suspend fun restore(context: Context, db: AppDatabase, uri: Uri): Int = withContext(Dispatchers.IO) {
         val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
             ?: error("Could not open the file")
+        restoreJson(context, db, text)
+    }
+
+    /** Replaces all current data with the contents of backup JSON. */
+    suspend fun restoreJson(context: Context, db: AppDatabase, text: String): Int = withContext(Dispatchers.IO) {
         val data = runCatching { json.decodeFromString(BackupData.serializer(), text) }
             .getOrElse { throw IllegalArgumentException("This is not a My Diary backup file") }
         db.withTransaction {

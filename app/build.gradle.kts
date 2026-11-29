@@ -56,6 +56,8 @@ dependencies {
 
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    // Google sign-in for backups in the app's private Google Drive folder.
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // Bill photos are read on the phone itself; nothing is uploaded. ML Kit finds the rows and reads the figures,

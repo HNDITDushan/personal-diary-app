@@ -32,6 +32,7 @@ class DiaryApp : Application() {
         scope.launch { ensureCashAccount(db) }
         DailyWorker.schedule(this)
         SheetSyncWorker.schedule(this)
+        com.personal.mydiary.work.DriveBackupWorker.schedule(this)
         SheetSyncWorker.syncSoon(this, delaySeconds = 5)
     }
 }
