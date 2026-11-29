@@ -36,7 +36,7 @@ import kotlin.coroutines.resumeWithException
 object DriveBackup {
     private const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     private const val PREFIX = "MyDiary-backup-"
-    /** How many backups to keep; older ones are deleted after each new one. */
+    /** How many days of backups to keep. Only the day's latest backup is kept, so frequent backups don't push out older days. */
     const val KEEP = 7
 
     data class DriveFile(val id: String, val name: String, val modified: Long, val size: Long)
@@ -68,12 +68,22 @@ object DriveBackup {
 
     fun isConnected(context: Context) = prefs(context).getBoolean("connected", false)
     fun daily(context: Context) = prefs(context).getBoolean("daily", true)
+    fun afterChange(context: Context) = prefs(context).getBoolean("after_change", true)
+    fun setAfterChange(context: Context, on: Boolean) = prefs(context).edit().putBoolean("after_change", on).apply()
     fun email(context: Context): String? = prefs(context).getString("email", null)
     fun lastBackup(context: Context): Long? = prefs(context).getLong("last", 0L).takeIf { it > 0 }
     fun lastMessage(context: Context): String? = prefs(context).getString("message", null)
 
+    /**
+     * Automatic backups only start once this phone has backed up by hand or restored. Otherwise a new or empty
+     * phone that has just signed in would upload its empty data as the newest backup.
+     */
+    fun isReady(context: Context) = prefs(context).getBoolean("ready", false)
+    private fun setReady(context: Context) = prefs(context).edit().putBoolean("ready", true).apply()
+
     fun setConnected(context: Context, connected: Boolean, email: String? = null) {
-        prefs(context).edit().putBoolean("connected", connected).putString("email", email).apply()
+        prefs(context).edit().putBoolean("connected", connected).putString("email", email)
+            .apply { if (!connected) putBoolean("ready", false) }.apply()
     }
 
     fun setDaily(context: Context, on: Boolean) = prefs(context).edit().putBoolean("daily", on).apply()
@@ -81,19 +91,34 @@ object DriveBackup {
 
     // --- Backup and restore ---
 
-    /** Saves a new backup to Drive and deletes all but the newest [KEEP]. Returns how many items were saved. */
-    suspend fun backUp(context: Context, db: AppDatabase, token: String): Int {
+    /**
+     * Saves a new backup to Drive and tidies old ones (see [toDelete]). Returns how many items were saved.
+     * [manual] is true when you tapped a button, which also lets automatic backups run on this phone from then on.
+     */
+    suspend fun backUp(context: Context, db: AppDatabase, token: String, manual: Boolean): Int {
+        if (!manual && !isReady(context)) error("Automatic backup is off until you back up or restore on this phone")
         val (text, count) = Backup.toJson(db)
         val name = PREFIX + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss")) + ".json"
         upload(token, name, text)
-        list(token).drop(KEEP).forEach { delete(token, it.id) }
+        toDelete(list(token)).forEach { delete(token, it.id) }
         prefs(context).edit().putLong("last", System.currentTimeMillis()).apply()
+        if (manual) setReady(context)
         return count
     }
 
     /** Replaces everything in the app with [file]'s contents. */
     suspend fun restore(context: Context, db: AppDatabase, token: String, file: DriveFile): Int =
-        Backup.restoreJson(context, db, download(token, file.id))
+        Backup.restoreJson(context, db, download(token, file.id)).also { setReady(context) }
+
+    /**
+     * Backups to remove. For each of the newest [KEEP] days it keeps the latest backup and the biggest one, so a
+     * backup with less in it (say from a phone that was just set up) can never push out a fuller one. Older days go.
+     */
+    internal fun toDelete(files: List<DriveFile>): List<DriveFile> {
+        val byDay = files.sortedByDescending { it.modified }.groupBy { it.name.removePrefix(PREFIX).take(10) }
+        val keep = byDay.values.take(KEEP).flatMap { day -> listOf(day.first(), day.maxBy { it.size }) }.toSet()
+        return files.filter { it !in keep }
+    }
 
     // --- Drive REST API ---
 

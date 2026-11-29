@@ -65,6 +65,7 @@ fun BackupScreen(onBack: () -> Unit) {
     var driveEmail by remember { mutableStateOf(DriveBackup.email(context)) }
     var driveLast by remember { mutableStateOf(DriveBackup.lastBackup(context)) }
     var driveDaily by remember { mutableStateOf(DriveBackup.daily(context)) }
+    var driveAfterChange by remember { mutableStateOf(DriveBackup.afterChange(context)) }
     var driveFiles by remember { mutableStateOf<List<DriveBackup.DriveFile>?>(null) }
     var pendingDriveRestore by remember { mutableStateOf<DriveBackup.DriveFile?>(null) }
     // What to do once Google has given access, kept while the sign-in screen is showing.
@@ -115,7 +116,7 @@ fun BackupScreen(onBack: () -> Unit) {
     }
 
     fun driveBackUp() = withDrive { token ->
-        val n = DriveBackup.backUp(context, app.db, token)
+        val n = DriveBackup.backUp(context, app.db, token, manual = true)
         driveLast = DriveBackup.lastBackup(context)
         "✅ Backed up $n items to Google Drive."
     }
@@ -162,8 +163,15 @@ fun BackupScreen(onBack: () -> Unit) {
                         "Last Drive backup: " + (driveLast?.millisToDateTime()?.let { "${it.toLocalDate().format(dayFormat)}, ${it.format(timeFormat)}" } ?: "never"),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    if (!DriveBackup.isReady(context)) {
+                        Text(
+                            "Automatic backups start after you back up or restore on this phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     DriveBackup.lastMessage(context)?.let {
-                        Text("Daily backup: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Automatic backup: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.size(8.dp))
                     Button(onClick = { driveBackUp() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
@@ -178,13 +186,25 @@ fun BackupScreen(onBack: () -> Unit) {
                     }
                     Row(
                         Modifier.fillMaxWidth().clickable {
+                            driveAfterChange = !driveAfterChange; DriveBackup.setAfterChange(context, driveAfterChange)
+                        }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Back up after every change")
+                            Text("About 2 minutes after you add or edit something", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = driveAfterChange, onCheckedChange = { driveAfterChange = it; DriveBackup.setAfterChange(context, it) })
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
                             driveDaily = !driveDaily; DriveBackup.setDaily(context, driveDaily); DriveBackupWorker.schedule(context)
                         }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("Back up every day")
-                            Text("Keeps the last ${DriveBackup.KEEP} backups", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Keeps one backup a day for ${DriveBackup.KEEP} days", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = driveDaily, onCheckedChange = {
                             driveDaily = it; DriveBackup.setDaily(context, it); DriveBackupWorker.schedule(context)

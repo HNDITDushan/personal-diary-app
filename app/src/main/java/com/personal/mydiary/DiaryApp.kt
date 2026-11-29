@@ -33,6 +33,17 @@ class DiaryApp : Application() {
         DailyWorker.schedule(this)
         SheetSyncWorker.schedule(this)
         com.personal.mydiary.work.DriveBackupWorker.schedule(this)
+        // Any change to any table, however it was made, schedules a Drive backup a couple of minutes later.
+        db.invalidationTracker.addObserver(object : androidx.room.InvalidationTracker.Observer(
+            arrayOf(
+                "tasks", "appointments", "entries", "occasions", "places", "moods", "accounts", "money_txns",
+                "card_statements", "loans", "water", "shopping_bills", "shopping_items",
+            ),
+        ) {
+            override fun onInvalidated(tables: Set<String>) {
+                com.personal.mydiary.work.DriveBackupWorker.backupSoon(this@DiaryApp)
+            }
+        })
         SheetSyncWorker.syncSoon(this, delaySeconds = 5)
     }
 }
